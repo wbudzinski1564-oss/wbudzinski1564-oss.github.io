@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>Biathlon Target Monitor</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #111; color: #fff; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 14px; background: #1c1c1e; border-bottom: 1px solid #333; font-size: 14px;
+    }
+    .badge { padding: 4px 8px; border-radius: 6px; font-weight: bold; font-size: 12px; }
+    .offline { background: #b91c1c; color: #fff; }
+    .online { background: #15803d; color: #fff; }
+
+    #viewport { position: relative; flex: 1; background: #000; overflow: hidden; touch-action: none; }
+    video, canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+    #overlay { z-index: 10; }
+
+    #controls {
+      background: #1c1c1e; padding: 12px; border-top: 1px solid #333;
+      display: flex; flex-direction: column; gap: 10px; z-index: 20;
+    }
+    .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+    input[type="number"] {
+      width: 70px; padding: 8px; border-radius: 6px; border: 1px solid #444;
+      background: #2c2c2e; color: #fff; font-size: 16px; text-align: center;
+    }
+    button {
+      flex: 1; padding: 12px; border: none; border-radius: 8px; font-weight: 700;
+      font-size: 14px; cursor: pointer; transition: opacity 0.2s;
+    }
+    button:active { opacity: 0.7; }
+    .btn-primary { background: #eab308; color: #000; }
+    .btn-success { background: #22c55e; color: #000; }
+    .btn-danger { background: #ef4444; color: #fff; }
+    .btn-secondary { background: #3a3a3c; color: #fff; }
+
+    #log-bar {
+      background: #000; padding: 8px 12px; font-size: 13px; color: #a1a1aa;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .dots { display: flex; gap: 6px; }
+    .dot {
+      width: 18px; height: 18px; border-radius: 50%; background: #27272a;
+      border: 2px solid #52525b; display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: bold; color: #000;
+    }
+    .dot.hit { background: #facc15; border-color: #fef08a; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div><strong>Lane:</strong> <input type="number" id="laneInput" value="25" min="1" max="99"></div>
+    <div id="queueStatus">Saved Bouts: 0</div>
+    <div id="netBadge" class="badge offline">OFFLINE</div>
+  </header>
+
+  <div id="log-bar">
+    <span id="statusText">Align 5 circles over black targets</span>
+    <div class="dots" id="shotDots">
+      <div class="dot" id="d0">1</div>
+      <div class="dot" id="d1">2</div>
+      <div class="dot" id="d2">3</div>
+      <div class="dot" id="d3">4</div>
+      <div class="dot" id="d4">5</div>
+    </div>
+  </div>
+
+  <div id="viewport">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="overlay"></canvas>
+    <canvas id="proc" style="display:none;"></canvas>
+  </div>
+
+  <div id="controls">
+    <div class="row" id="setupControls">
+      <button class="btn-secondary" id="btnSpread">Widen / Narrow</button>
+      <button class="btn-secondary" id="btnSize">Circle Size</button>
+      <button class="btn-primary" id="btnLock">Lock & Monitor</button>
+    </div>
+    <div class="row" id="activeControls" style="display:none;">
+      <button class="btn-danger" id="btnUnlock">Unlock / Adjust</button>
+      <button class="btn-success" id="btnSaveBout">Save & Reset Bout</button>
+      <button class="btn-secondary" id="btnExport">Export JSON</button>
+    </div>
+  </div>
+
+<script>
+// 0. REGISTER SERVICE WORKER FOR OFFLINE PWA LAUNCH
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW registration failed:', err));
+  });
+}
+
+// 1. OFFLINE STORAGE (IndexedDB)
+const DB_NAME = 'BiathlonOfflineDB';
+const STORE_NAME = 'bouts';
+let db;
+
+function initDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = e => {
+      const database = e.target.result;
+      if (!database.objectStoreNames.contains(STORE_NAME)) {
+        database.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+      }
+    };
+    req.onsuccess = e => { db = e.target.result; updateQueueCount(); resolve(); };
+    req.onerror = e => reject(e);
+  });
+}
+
+function saveBoutOffline(boutData) {
+  return new Promise((resolve) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).add(boutData);
+    tx.oncomplete = () => { updateQueueCount(); attemptCloudSync(); resolve(); };
+  });
+}
+
+function getAllBouts() {
+  return new Promise((resolve) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => resolve(req.result);
+  });
+}
+
+async function updateQueueCount() {
+  const all = await getAllBouts();
+  const unsynced = all.filter(b => !b.synced).length;
+  document.getElementById('queueStatus').textContent = `Unsynced: ${unsynced} / Total: ${all.length}`;
+}
+
+// 2. CLOUD SYNC ENGINE (Supabase Ready)
+const SUPABASE_URL = ''; // Paste your free Supabase REST URL here
+const SUPABASE_KEY = ''; // Paste your free Supabase anon key here
+
+async function attemptCloudSync() {
+  if (!navigator.onLine || !SUPABASE_URL) return;
+  const all = await getAllBouts();
+  const pending = all.filter(b => !b.synced);
+  
+  for (const bout of pending) {
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/bouts`, {
+        method: 'POST',
+        headers: {
+          'apikey': SUPABASE_KEY,
+          'Authorization': `Bearer ${SUPABASE_KEY}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify(bout)
+      });
+      if (res.ok) {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        bout.synced = true;
+        tx.objectStore(STORE_NAME).put(bout);
+      }
+    } catch (err) {
+      console.log('Still offline or sync failed, keeping in queue.');
+    }
+  }
+  updateQueueCount();
+}
+
+window.addEventListener('online', () => {
+  document.getElementById('netBadge').className = 'badge online';
+  document.getElementById('netBadge').textContent = 'ONLINE';
+  attemptCloudSync();
+});
+window.addEventListener('offline', () => {
+  document.getElementById('netBadge').className = 'badge offline';
+  document.getElementById('netBadge').textContent = 'OFFLINE';
+});
+
+// 3. CAMERA & ALIGNMENT OVERLAY
+const video = document.getElementById('video');
+const overlay = document.getElementById('overlay');
+const ctx = overlay.getContext('2d');
+const proc = document.getElementById('proc');
+const pCtx = proc.getContext('2d', { willReadFrequently: true });
+
+let isLocked = false;
+let centerX = 0.5, centerY = 0.45;
+let spread = 0.16;
+let radius = 18;
+let dragging = false;
+
+let targetStates = [false, false, false, false, false];
+let hitConfirmFrames = [0, 0, 0, 0, 0];
+let resetFrames = 0;
+let shotLog = [];
+let boutStartTime = null;
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    if ('wakeLock' in navigator) {
+      navigator.wakeLock.request('screen').catch(() => {});
+    }
+    requestAnimationFrame(loop);
+  } catch (err) {
+    alert('Camera error: Make sure you are on HTTPS and gave camera permission.');
+  }
+}
+
+function getCirclePositions(w, h) {
+  const positions = [];
+  for (let i = 0; i < 5; i++) {
+    const offset = (i - 2) * spread;
+    positions.push({
+      x: (centerX + offset) * w,
+      y: centerY * h
+    });
+  }
+  return positions;
+}
+
+overlay.addEventListener('pointerdown', (e) => {
+  if (isLocked) return;
+  dragging = true;
+  moveRig(e);
+});
+overlay.addEventListener('pointermove', (e) => { if (dragging && !isLocked) moveRig(e); });
+overlay.addEventListener('pointerup', () => dragging = false);
+
+function moveRig(e) {
+  const rect = overlay.getBoundingClientRect();
+  centerX = (e.clientX - rect.left) / rect.width;
+  centerY = (e.clientY - rect.top) / rect.height;
+}
+
+document.getElementById('btnSpread').onclick = () => {
+  spread = spread >= 0.21 ? 0.11 : spread + 0.025;
+};
+document.getElementById('btnSize').onclick = () => {
+  radius = radius >= 30 ? 12 : radius + 6;
+};
+
+document.getElementById('btnLock').onclick = () => {
+  isLocked = true;
+  resetBoutState();
+  document.getElementById('setupControls').style.display = 'none';
+  document.getElementById('activeControls').style.display = 'flex';
+  document.getElementById('statusText').textContent = 'MONITORING LIVE...';
+};
+
+document.getElementById('btnUnlock').onclick = () => {
+  isLocked = false;
+  document.getElementById('setupControls').style.display = 'flex';
+  document.getElementById('activeControls').style.display = 'none';
+  document.getElementById('statusText').textContent = 'Align 5 circles over black targets';
+};
+
+document.getElementById('btnSaveBout').onclick = () => finalizeAndSaveBout('manual');
+
+document.getElementById('btnExport').onclick = async () => {
+  const data = await getAllBouts();
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `biathlon-bouts-${new Date().toISOString().slice(0,10)}.json`;
+  a.click();
+};
+
+function resetBoutState() {
+  targetStates = [false, false, false, false, false];
+  hitConfirmFrames = [0, 0, 0, 0, 0];
+  shotLog = [];
+  boutStartTime = Date.now();
+  for (let i = 0; i < 5; i++) document.getElementById(`d${i}`).classList.remove('hit');
+}
+
+async function finalizeAndSaveBout(triggerReason) {
+  if (shotLog.length === 0 && triggerReason === 'auto-reset') return;
+  const boutRecord = {
+    lane: parseInt(document.getElementById('laneInput').value) || 0,
+    timestamp: new Date().toISOString(),
+    score: `${shotLog.length}/5`,
+    hits: shotLog.length,
+    shots: shotLog,
+    trigger: triggerReason,
+    synced: false
+  };
+  await saveBoutOffline(boutRecord);
+  document.getElementById('statusText').textContent = `Saved ${boutRecord.score}! Ready for next.`;
+  resetBoutState();
+}
+
+// 4. CONTINUOUS COMPUTER VISION LOOP (~10 FPS)
+let lastCheck = 0;
+
+function getRegionBrightness(x, y, r) {
+  const sx = Math.max(0, Math.floor(x - r));
+  const sy = Math.max(0, Math.floor(y - r));
+  const size = Math.max(4, Math.floor(r * 2));
+  const imgData = pCtx.getImageData(sx, sy, size, size).data;
+  let totalLuma = 0;
+  let count = 0;
+  for (let i = 0; i < imgData.length; i += 4) {
+    totalLuma += 0.299 * imgData[i] + 0.587 * imgData[i+1] + 0.114 * imgData[i+2];
+    count++;
+  }
+  return totalLuma / count;
+}
+
+function loop(timestamp) {
+  if (video.readyState === video.HAVE_ENOUGH_DATA) {
+    const w = overlay.width = proc.width = video.clientWidth;
+    const h = overlay.height = proc.height = video.clientHeight;
+
+    ctx.clearRect(0, 0, w, h);
+    const circles = getCirclePositions(w, h);
+
+    if (isLocked && timestamp - lastCheck > 100) {
+      lastCheck = timestamp;
+      pCtx.drawImage(video, 0, 0, w, h);
+
+      let currentlyWhiteCount = 0;
+
+      circles.forEach((pos, idx) => {
+        const targetLuma = getRegionBrightness(pos.x, pos.y, radius * 0.6);
+        const plateLuma = getRegionBrightness(pos.x, pos.y - (radius * 2.2), radius * 0.5);
+
+        const isBright = targetLuma > (plateLuma * 0.72);
+        if (isBright) currentlyWhiteCount++;
+
+        if (isBright && !targetStates[idx]) {
+          hitConfirmFrames[idx]++;
+          if (hitConfirmFrames[idx] >= 3) {
+            targetStates[idx] = true;
+            const splitSec = ((Date.now() - boutStartTime) / 1000).toFixed(2);
+            shotLog.push({ target: idx + 1, splitSeconds: parseFloat(splitSec) });
+            document.getElementById(`d${idx}`).classList.add('hit');
+            document.getElementById('statusText').textContent = `HIT #${idx + 1} (${splitSec}s)`;
+          }
+        } else if (!isBright) {
+          hitConfirmFrames[idx] = 0;
+        }
+      });
+
+      if (shotLog.length > 0 && currentlyWhiteCount === 0) {
+        resetFrames++;
+        if (resetFrames >= 8) {
+          resetFrames = 0;
+          finalizeAndSaveBout('auto-reset');
+        }
+      } else {
+        resetFrames = 0;
+      }
+    }
+
+    circles.forEach((pos, idx) => {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = targetStates[idx] ? '#22c55e' : (isLocked ? '#ef4444' : '#facc15');
+      ctx.stroke();
+
+      if (!isLocked) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(pos.x - 5, pos.y - (radius * 2.2) - 5, 10, 10);
+      }
+    });
+  }
+  requestAnimationFrame(loop);
+}
+
+// Boot up
+initDB();
+startCamera();
+if (navigator.onLine) window.dispatchEvent(new Event('online'));
+</script>
+</body>
+</html>
