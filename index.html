@@ -23,9 +23,11 @@ button.primary{background:#0ea5e9}
 <div id="camera-wrap">
 <video id="video" playsinline autoplay muted></video>
 <canvas id="canvas" style="display:none"></canvas>
+<canvas id="overlay" style="position:absolute;inset:0;pointer-events:none"></canvas>
 </div>
 <div id="status">Click Start Camera</div>
 <div id="debug">OCR: (nothing)</div>
+<label>Lane: <input id="lane" type="number" min="1" max="30" value="1" style="width:60px"></label>
 <div id="controls">
 <button id="btnStart" class="primary">Start Camera</button>
 </div>
@@ -37,7 +39,9 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');</s
 const video=document.getElementById('video');
 const canvas=document.getElementById('canvas');
 const ctx=canvas.getContext('2d');
-const debug=document.getElementById('debug');
+const overlay=document.getElementById('overlay');
+const octx=overlay.getContext('2d');
+const laneInput=document.getElementById('lane');
 const status=document.getElementById('status');
 const btnStart=document.getElementById('btnStart');
 let stream=null,running=false,lastProcess=0;
@@ -48,6 +52,7 @@ async function startCamera(){
   video.srcObject=stream;
   await new Promise(r=>video.onloadedmetadata=r);
   canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+overlay.width=video.videoWidth; overlay.height=video.videoHeight;
   running=true; btnStart.textContent='Stop Camera';
   requestAnimationFrame(loop); status.textContent='Camera active';
  }catch(e){ console.error(e); status.textContent='Camera denied'; }
@@ -57,10 +62,20 @@ function loop(now){ if(!running)return; if(now-lastProcess>=1500){lastProcess=no
 function processFrame(){
  if(!running)return;
  ctx.drawImage(video,0,0,canvas.width,canvas.height);
+ octx.clearRect(0,0,overlay.width,overlay.height);
  canvas.toBlob(blob=>{
   Tesseract.recognize(blob,'eng',{logger:m=>{}}).then(res=>{
    const text=(res.data&&res.data.text||'').trim();
    debug.textContent=text?'OCR: '+text.replace(/\n/g,' '):'OCR: (nothing)';
+   const target=String(laneInput.value||'');
+   const words=(res.data&&res.data.words)||[];
+   words.forEach(w=>{
+     if(w.text.trim()===target){
+       const b=w.bbox;
+       octx.strokeStyle='#00ff00'; octx.lineWidth=4;
+       octx.strokeRect(b.x0,b.y0,b.x1-b.x0,b.y1-b.y0);
+     }
+   });
   }).catch(err=>{ console.error(err); debug.textContent='Error: '+(err&&err.message?err.message:JSON.stringify(err)); });
  },'image/png');
 }
