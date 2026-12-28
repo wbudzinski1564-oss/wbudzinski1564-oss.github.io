@@ -25,7 +25,7 @@ button.primary{background:#0ea5e9}
 <canvas id="canvas" style="display:none"></canvas>
 <canvas id="overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
 </div>
-<div id="version" style="position:absolute;top:10px;right:16px;font-size:24px;font-weight:800;z-index:20">v15</div>
+<div id="version" style="position:absolute;top:10px;right:16px;font-size:24px;font-weight:800;z-index:20">v16</div>
 <div id="debug">OCR: (nothing)</div>
 <label>Lane: <input id="lane" type="number" min="1" max="30" value="1" style="width:60px"></label>
 <div id="controls">
@@ -41,6 +41,8 @@ const canvas=document.getElementById('canvas');
 const ctx=canvas.getContext('2d');
 const overlay=document.getElementById('overlay');
 const octx=overlay.getContext('2d');
+let lastBox=null;
+function drawBox(){ octx.clearRect(0,0,overlay.width,overlay.height); if(lastBox){const b=lastBox; octx.strokeStyle='#00ff00';octx.lineWidth=4;octx.strokeRect(b.x0,b.y0,b.x1-b.x0,b.y1-b.y0);} }
 const laneInput=document.getElementById('lane');
 const status=document.getElementById('status');
 const btnStart=document.getElementById('btnStart');
@@ -58,24 +60,21 @@ overlay.width=video.videoWidth; overlay.height=video.videoHeight;
  }catch(e){ console.error(e); status.textContent='Camera denied'; }
 }
 function stopCamera(){ running=false; if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} video.srcObject=null; btnStart.textContent='Start Camera'; status.textContent='Stopped'; }
-function loop(now){ if(!running)return; if(now-lastProcess>=1500){lastProcess=now;processFrame();} requestAnimationFrame(loop); }
+function loop(now){ if(!running)return; drawBox(); if(now-lastProcess>=1500){lastProcess=now;processFrame();} requestAnimationFrame(loop); }
 function processFrame(){
  if(!running)return;
  ctx.drawImage(video,0,0,canvas.width,canvas.height);
- octx.clearRect(0,0,overlay.width,overlay.height);
  canvas.toBlob(blob=>{
   Tesseract.recognize(blob,'eng',{logger:m=>{}}).then(res=>{
    const text=(res.data&&res.data.text||'').trim();
    debug.textContent=text?'OCR: '+text.replace(/\n/g,' '):'OCR: (nothing)';
    const target=String(laneInput.value||'');
    const words=(res.data&&res.data.words)||[];
+   lastBox=null;
    words.forEach(w=>{
-     if(w.text.trim()===target){
-       const b=w.bbox;
-       octx.strokeStyle='#00ff00'; octx.lineWidth=4;
-       octx.strokeRect(b.x0,b.y0,b.x1-b.x0,b.y1-b.y0);
-     }
+     if(w.text.trim()===target){ lastBox=w.bbox; }
    });
+   drawBox();
   }).catch(err=>{ console.error(err); debug.textContent='Error: '+(err&&err.message?err.message:JSON.stringify(err)); });
  },'image/png');
 }
