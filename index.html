@@ -30,7 +30,7 @@ button.primary{background:#0ea5e9}
 <div id="hud" style="position:absolute;top:10px;left:0;right:0;padding:0 16px;display:flex;justify-content:space-between;align-items:center;z-index:20">
 
 <label style="background:rgba(0,0,0,.6);padding:6px 12px;border-radius:8px">Lane: <input id="lane" type="number" min="1" max="30" value="1" style="width:50px"></label>
-<div id="version" style="font-size:20px;font-weight:800">v20</div>
+<div id="version" style="font-size:20px;font-weight:800">v21</div>
 </div>
 <div id="controls">
 <button id="btnStart" class="primary">Start Camera</button>
@@ -69,7 +69,7 @@ function processFrame(){
  if(!running)return;
  ctx.drawImage(video,0,0,canvas.width,canvas.height);
  canvas.toBlob(blob=>{
-  Tesseract.recognize(blob,'eng',{tessedit_char_whitelist:'0123456789',logger:m=>{}}).then(res=>{
+  Tesseract.recognize(blob,'eng',{tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'8',logger:m=>{}}).then(res=>{
    const text=(res.data&&res.data.text||'').trim();
    debug.textContent=text?'OCR: '+text.replace(/\n/g,' '):'OCR: (nothing)';
    const target=String(laneInput.value||'');
