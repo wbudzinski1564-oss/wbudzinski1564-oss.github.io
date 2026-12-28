@@ -30,7 +30,9 @@ button.primary{background:#0ea5e9}
 <button id="btnStart" class="primary">Start Camera</button>
 </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+<script src="vendor/tesseract.min.js"></script>
+<script>
+if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');</script>
 <script>
 const video=document.getElementById('video');
 const canvas=document.getElementById('canvas');
