@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Biathlon OCR</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#000;color:#fff;font-family:-apple-system,sans-serif;overflow:hidden}
+#app{height:100vh;display:flex;flex-direction:column}
+#camera-wrap{flex:1;position:relative;background:#000}
+video{width:100%;height:100%;object-fit:cover}
+#debug{position:absolute;bottom:120px;left:0;right:0;padding:0 16px;text-align:center;font-size:16px;color:#f59e0b;z-index:10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#controls{position:absolute;bottom:24px;left:0;right:0;display:flex;gap:12px;justify-content:center;z-index:20}
+button{border:none;border-radius:999px;padding:14px 28px;font-size:17px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.3)}
+button.primary{background:#0ea5e9}
+#status{position:absolute;top:10px;left:16px;background:rgba(0,0,0,.6);padding:6px 12px;border-radius:8px}
+</style>
+</head>
+<body>
+<div id="app">
+<div id="camera-wrap">
+<video id="video" playsinline autoplay muted></video>
+<canvas id="canvas" style="display:none"></canvas>
+</div>
+<div id="status">Click Start Camera</div>
+<div id="debug">OCR: (nothing)</div>
+<div id="controls">
+<button id="btnStart" class="primary">Start Camera</button>
+</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+<script>
+const video=document.getElementById('video');
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+const debug=document.getElementById('debug');
+const status=document.getElementById('status');
+const btnStart=document.getElementById('btnStart');
+let stream=null,running=false,lastProcess=0;
+async function startCamera(){
+ if(running)return;
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}});
+  video.srcObject=stream;
+  await new Promise(r=>video.onloadedmetadata=r);
+  canvas.width=video.videoWidth; canvas.height=video.videoHeight;
+  running=true; btnStart.textContent='Stop Camera';
+  requestAnimationFrame(loop); status.textContent='Camera active';
+ }catch(e){ console.error(e); status.textContent='Camera denied'; }
+}
+function stopCamera(){ running=false; if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} video.srcObject=null; btnStart.textContent='Start Camera'; status.textContent='Stopped'; }
+function loop(now){ if(!running)return; if(now-lastProcess>=1500){lastProcess=now;processFrame();} requestAnimationFrame(loop); }
+function processFrame(){
+ if(!running)return;
+ ctx.drawImage(video,0,0,canvas.width,canvas.height);
+ canvas.toBlob(blob=>{
+  Tesseract.recognize(blob,'eng',{logger:m=>{}}).then(res=>{
+   const text=(res.data&&res.data.text||'').trim();
+   debug.textContent=text?'OCR: '+text.replace(/\n/g,' '):'OCR: (nothing)';
+  }).catch(err=>{ console.error(err); debug.textContent='Error: '+(err&&err.message?err.message:JSON.stringify(err)); });
+ },'image/png');
+}
+btnStart.addEventListener('click',()=>{ if(running){stopCamera();return;} startCamera(); });
+</script>
+</body>
+</html>
