@@ -26,11 +26,11 @@ button.primary{background:#0ea5e9}
 <canvas id="overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
 </div>
 
-<div id="debug">OCR: (nothing)</div>
+<div id="centerStatus" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.6);padding:12px 20px;border-radius:8px;font-size:20px;z-index:20">Click Start Camera</div>
 <div id="hud" style="position:absolute;top:10px;left:0;right:0;padding:0 16px;display:flex;justify-content:space-between;align-items:center;z-index:20">
 <div id="status" style="background:rgba(0,0,0,.6);padding:6px 12px;border-radius:8px">Click Start Camera</div>
 <label style="background:rgba(0,0,0,.6);padding:6px 12px;border-radius:8px">Lane: <input id="lane" type="number" min="1" max="30" value="1" style="width:50px"></label>
-<div id="version" style="font-size:20px;font-weight:800">v18</div>
+<div id="version" style="font-size:20px;font-weight:800">v19</div>
 </div>
 <div id="controls">
 <button id="btnStart" class="primary">Start Camera</button>
@@ -48,7 +48,7 @@ const octx=overlay.getContext('2d');
 let lastBox=null;
 function drawBox(){ octx.clearRect(0,0,overlay.width,overlay.height); if(lastBox){const b=lastBox; octx.strokeStyle='#00ff00';octx.lineWidth=4;octx.strokeRect(b.x0,b.y0,b.x1-b.x0,b.y1-b.y0);} }
 const laneInput=document.getElementById('lane');
-const status=document.getElementById('status');
+const centerStatus=document.getElementById('centerStatus');
 const btnStart=document.getElementById('btnStart');
 let stream=null,running=false,lastProcess=0;
 async function startCamera(){
@@ -60,10 +60,10 @@ async function startCamera(){
   canvas.width=video.videoWidth; canvas.height=video.videoHeight;
 overlay.width=video.videoWidth; overlay.height=video.videoHeight;
   running=true; btnStart.textContent='Stop Camera';
-  requestAnimationFrame(loop); status.textContent='Camera active';
- }catch(e){ console.error(e); status.textContent='Camera denied'; }
+  requestAnimationFrame(loop); centerStatus.textContent='Camera active';
+ }catch(e){ console.error(e); centerStatus.textContent='Camera denied'; }
 }
-function stopCamera(){ running=false; if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} video.srcObject=null; btnStart.textContent='Start Camera'; status.textContent='Stopped'; }
+function stopCamera(){ running=false; if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} video.srcObject=null; btnStart.textContent='Start Camera'; centerStatus.textContent='Stopped'; }
 function loop(now){ if(!running)return; drawBox(); if(now-lastProcess>=1500){lastProcess=now;processFrame();} requestAnimationFrame(loop); }
 function processFrame(){
  if(!running)return;
